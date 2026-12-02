@@ -184,6 +184,8 @@ function fillLazy(el) {
   inatByName(el.dataset.lazyName, el.dataset.lazyKey).then(r => {
     if (r === null) { if (el.isConnected) setTimeout(() => fillLazy(el), 5000); return; } // lookup failed (network, rate limit): try again
     if (!r || !el.isConnected) return;
+    const p = curPlace(), m = p && missingByPlace[p.id];
+    if (r[0] && m && knownIds(m).has(r[0])) { clearTimeout(fillLazy.t); fillLazy.t = setTimeout(render, 400); return; } // turned out to be a known species: redraw without it
     const img = el.querySelector('img'), src = el.classList.contains('leaf') ? r[2] : r[3];
     if (img && src) img.src = src;
     const v = el.querySelector('.vern-slot');
@@ -233,14 +235,24 @@ function buildItems() {
     const f = famNameOf(x.taxon);
     if (matchesQuery(q, x.taxon.name, x.taxon.preferred_common_name, f)) items.push({ taxon: x.taxon, fam: f, count: x.count, placeId: p.id, placeName: p.name });
   });
+  const known = missing ? knownIds(missing) : null;
   if (missing) missing.gbif.forEach(g => {
     const hit = inatByNameCache[g.name];
+    if (hit?.[0] && known.has(hit[0])) return; // same species under another name (synonym, Latin ending): already seen or listed
     const fam = g.family || NO_FAM;
     if (!matchesQuery(q, g.name, hit?.[1], fam)) return;
     items.push({ taxon: { id: 'g' + g.key, name: g.name, rank: 'species', preferred_common_name: hit?.[1] || '' }, fam, genusName: g.genus,
       gbif: g, count: g.count, placeId: p.id, placeName: p.name, gid: gbifKeys['place:' + p.id] });
   });
   return items;
+}
+
+// iNaturalist ids of taxa I observed (with their parents, so a subspecies covers its species) and of iNat species to find
+function knownIds(missing) {
+  const ids = new Set();
+  obs.forEach(o => { if (o.taxon) { ids.add(o.taxon.id); (o.taxon.ancestor_ids || []).forEach(a => ids.add(a)); } });
+  missing.list.forEach(x => ids.add(x.taxon.id));
+  return ids;
 }
 
 function sortItems(items) {
