@@ -1,0 +1,16 @@
+{
+  "name": "Arthropodes iNaturalist",
+  "short_name": "Arthropodes",
+  "description": "Mes observations d'arthropodes sur iNaturalist et les espèces à trouver",
+  "lang": "fr",
+  "start_url": "../hymenopteres.html",
+  "scope": "../",
+  "display": "standalone",
+  "background_color": "#eeebe4",
+  "theme_color": "#1d1a16",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
