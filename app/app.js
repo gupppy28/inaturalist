@@ -593,9 +593,10 @@ function showOrderTitle() {
 // ---- start ----
 async function init() {
   try {
-    obs = await loadObs();
-    await ensureTaxa(obs.flatMap(o => o.taxon ? [...(o.taxon.ancestor_ids || [])] : []));
-    obs.forEach(o => famOf[o.id] = famNameOf(o.taxon));
+    const list = await loadObs();
+    await ensureTaxa(list.flatMap(o => o.taxon ? [...(o.taxon.ancestor_ids || [])] : []));
+    list.forEach(o => famOf[o.id] = famNameOf(o.taxon));
+    obs = list; // only now: a render triggered while loading must not see observations without a family
     changes = diff();
     $('n-all').textContent = obs.length;
     const nc = Object.keys(changes).length;
