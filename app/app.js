@@ -24,8 +24,12 @@ const taxa = store.get('hym_taxa2') || {};   // id -> [rank, name, common name];
 const missingByPlace = {}, missingLoading = {};
 
 async function get(path, tries = 0) {
-  const r = await fetch(API + path);
-  if (r.status === 429 && tries < 3) { await new Promise(ok => setTimeout(ok, 2000 * 2 ** tries)); return get(path, tries + 1); } // iNaturalist rate limit
+  const wait = () => new Promise(ok => setTimeout(ok, 2000 * 2 ** tries));
+  let r;
+  // a rate-limited reply often comes without CORS headers, so the browser reports it as a network error ("Load failed"): retry both
+  try { r = await fetch(API + path); }
+  catch (e) { if (tries < 3) { await wait(); return get(path, tries + 1); } throw new Error('Connexion à iNaturalist impossible. Réessaie dans un moment.'); }
+  if (r.status === 429 && tries < 3) { await wait(); return get(path, tries + 1); }
   if (!r.ok) throw new Error(`iNaturalist a répondu ${r.status}. Réessaie dans un moment.`);
   return r.json();
 }
@@ -91,7 +95,7 @@ async function loadMissing(placeId) {
 // ---- GBIF: occurrences from every published source (collections, atlases, iNaturalist, Observation.org…) ----
 const GBIF = 'https://api.gbif.org/v1';
 const gbifNames = store.get('gbif_sp') || {};       // GBIF species key -> [name, family, genus] (0 = not a usable species)
-const inatByNameCache = store.get('inat_by_name2') || {}; // name -> [inat id or 0, french name, square photo, medium photo, photo credit]
+const inatByNameCache = store.get('inat_by_name3') || {}; // name -> [inat id or 0, french name, square photo, medium photo, photo credit]
 const gbifKeys = store.get('gbif_keys') || {};      // 'order:<inat id>' -> GBIF key, 'place:<inat id>' -> GADM gid
 async function gjson(path) { const r = await fetch(GBIF + path); if (!r.ok) throw new Error(`GBIF a répondu ${r.status}`); return r.json(); }
 
@@ -160,9 +164,25 @@ async function gbifPhoto(key) {
   }
   return null;
 }
+// species moved to another genus (Anthophila nemorana -> Choreutis nemorana): same epithet, same family, one candidate only
+const stem = w => (w || '').replace(/(us|um|a|is|e|i)$/, ''); // lineata = lineatum
+async function sameEpithetInFamily(name, family) {
+  const ep = name.split(' ')[1];
+  if (!ep || !family) return null;
+  const fk = 'fam:' + family;
+  if (!(fk in gbifKeys)) {
+    const f = (await get(`/taxa?q=${encodeURIComponent(family)}&rank=family&per_page=3`)).results.find(x => x.name === family);
+    gbifKeys[fk] = f?.id || 0; store.set('gbif_keys', gbifKeys);
+  }
+  if (!gbifKeys[fk]) return null;
+  const c = (await get(`/taxa?q=${encodeURIComponent(ep)}&rank=species&taxon_id=${gbifKeys[fk]}&per_page=10&locale=fr`)).results
+    .filter(x => stem(x.name.split(' ')[1]) === stem(ep));
+  return c.length === 1 ? c[0] : null;
+}
 async function lookup(name, gbifKey) {
   const d = await get(`/taxa?q=${encodeURIComponent(name)}&rank=species&per_page=5&locale=fr`);
-  const t = d.results.find(x => x.name === name) || d.results.find(x => x.matched_term === name); // matched_term = a synonym
+  let t = d.results.find(x => x.name === name) || d.results.find(x => x.matched_term === name); // matched_term = a synonym
+  if (!t) t = await sameEpithetInFamily(name, gbifNames[gbifKey]?.[1]);
   const entry = [t?.id || 0, t?.preferred_common_name || '', t?.default_photo?.square_url || '', t?.default_photo?.medium_url || '', t?.default_photo?.attribution_name || ''];
   if (!entry[3]) {
     const ph = await wikiPhoto(name) || await gbifPhoto(gbifKey);
@@ -175,7 +195,7 @@ async function pumpLookups() {
     const { name, gbifKey, ok } = lookupQueue.pop(); // newest first: the cards on screen now, not the ones scrolled past
     if (name in inatByNameCache) { ok(inatByNameCache[name]); continue; }
     lookupsRunning++;
-    lookup(name, gbifKey).then(entry => { inatByNameCache[name] = entry; store.set('inat_by_name2', inatByNameCache); })
+    lookup(name, gbifKey).then(entry => { inatByNameCache[name] = entry; store.set('inat_by_name3', inatByNameCache); })
       .catch(() => {}).finally(() => { lookupsRunning--; ok(name in inatByNameCache ? inatByNameCache[name] : null); pumpLookups(); });
   }
 }
@@ -502,7 +522,11 @@ async function openSheet(id) {
   if (!dlg.open) dlg.showModal();
   let d;
   try { d = await loadSheet(id); }
-  catch (e) { dlg.querySelector('.sh-body').innerHTML = `<p class="msg err">${esc(e.message)}</p>`; return; }
+  catch (e) {
+    dlg.querySelector('.sh-body').innerHTML = `<p class="msg err">${esc(e.message)}</p><button class="plain" id="sh-retry">Réessayer</button>`;
+    $('sh-retry').onclick = () => openSheet(id);
+    return;
+  }
   if (!dlg.open) return;
   const t = d.taxon, w = d.w;
   const photos = (t.taxon_photos || []).slice(0, 4).map(tp => tp.photo);
