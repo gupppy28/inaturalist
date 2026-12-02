@@ -17,7 +17,7 @@ const place = p => (p || 'lieu inconnu').replace(/^\d{5}\s*/, '').replace(/,\s*(
 const matchesQuery = (q, ...fields) => !q || fields.join(' ').toLowerCase().includes(q);
 
 let obs = [], famOf = {}, changes = {}, view = 'all', fam = null, places = [];
-let scope = 'mine';                          // 'mine' = my species, 'find' = species to find
+let scope = 'find';                          // 'find' = species to find (default), 'mine' = my species
 let layout = store.get('layout') || 'grid';  // 'grid' | 'tree', remembered across pages
 let ctx = {};                                // taxon id -> what the clicked card knows
 const taxa = store.get('hym_taxa2') || {};   // id -> [rank, name, common name]; taxonomy rarely changes
@@ -185,7 +185,11 @@ function fillLazy(el) {
     if (r === null) { if (el.isConnected) setTimeout(() => fillLazy(el), 5000); return; } // lookup failed (network, rate limit): try again
     if (!r || !el.isConnected) return;
     const p = curPlace(), m = p && missingByPlace[p.id];
-    if (r[0] && m && knownIds(m).has(r[0])) { clearTimeout(fillLazy.t); fillLazy.t = setTimeout(render, 400); return; } // turned out to be a known species: redraw without it
+    const twin = r[0] && [...document.querySelectorAll('[data-taxon^="g"]')].some(x => {
+      const n = x.closest('.spec, .leaf')?.querySelector('.sci')?.textContent;
+      return n && n !== el.dataset.lazyName && inatByNameCache[n]?.[0] === r[0];
+    });
+    if (r[0] && m && (knownIds(m).has(r[0]) || twin)) { clearTimeout(fillLazy.t); fillLazy.t = setTimeout(render, 400); return; } // a known species or a GBIF duplicate: redraw without it
     const img = el.querySelector('img'), src = el.classList.contains('leaf') ? r[2] : r[3];
     if (img && src) img.src = src;
     const v = el.querySelector('.vern-slot');
@@ -236,13 +240,18 @@ function buildItems() {
     if (matchesQuery(q, x.taxon.name, x.taxon.preferred_common_name, f)) items.push({ taxon: x.taxon, fam: f, count: x.count, placeId: p.id, placeName: p.name });
   });
   const known = missing ? knownIds(missing) : null;
+  const gbifSeen = {}; // GBIF can hold one species under several keys or names: merge them, adding their counts
   if (missing) missing.gbif.forEach(g => {
     const hit = inatByNameCache[g.name];
     if (hit?.[0] && known.has(hit[0])) return; // same species under another name (synonym, Latin ending): already seen or listed
+    const dup = gbifSeen[g.name] || (hit?.[0] && gbifSeen['id' + hit[0]]);
+    if (dup) { dup.count += g.count; return; }
     const fam = g.family || NO_FAM;
     if (!matchesQuery(q, g.name, hit?.[1], fam)) return;
-    items.push({ taxon: { id: 'g' + g.key, name: g.name, rank: 'species', preferred_common_name: hit?.[1] || '' }, fam, genusName: g.genus,
-      gbif: g, count: g.count, placeId: p.id, placeName: p.name, gid: gbifKeys['place:' + p.id] });
+    const it = { taxon: { id: 'g' + g.key, name: g.name, rank: 'species', preferred_common_name: hit?.[1] || '' }, fam, genusName: g.genus,
+      gbif: g, count: g.count, placeId: p.id, placeName: p.name, gid: gbifKeys['place:' + p.id] };
+    gbifSeen[g.name] = it; if (hit?.[0]) gbifSeen['id' + hit[0]] = it;
+    items.push(it);
   });
   return items;
 }
