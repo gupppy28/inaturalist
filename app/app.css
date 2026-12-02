@@ -209,3 +209,23 @@ aside button span:last-child { color: inherit; opacity: .65; }
   .sh-head { padding-top: max(16px, env(safe-area-inset-top)); }
   .sh-photos { grid-auto-rows: 80px; }
 }
+
+/* tree levels: super-family > family > sub-family > tribe > genus > sub-genus */
+.tree details.sup { margin-bottom: 20px; }
+.tree details.sup > summary { padding: 6px 2px 10px; }
+.tree details.sup > summary .sci { font-size: 24px; }
+.tree details.sup > .lvl-body > details.fam:last-child { margin-bottom: 0; }
+.tree details.fam > .lvl-body { padding: 0 16px 12px 34px; }
+.lvl { margin-top: 12px; }
+.lvl > h3 { margin: 0 0 8px; font: 400 14px var(--sans); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.lvl > h3 .sci { font-size: 17px; }
+.lvl-subfamily > h3 .sci { font-size: 18px; }
+.lvl-genus > h3 .sci { font-size: 17px; font-weight: 500; }
+.lvl .lvl { padding-left: 14px; border-left: 1px solid #e3dccd; } /* guide line showing what each level contains */
+.lvl > .leaves + .lvl { margin-top: 12px; }
+.rk { font-size: 12px; color: var(--ink-2); }
+@media (max-width: 760px) {
+  .tree details.fam > .lvl-body { padding: 0 10px 10px 12px; }
+  .lvl .lvl { padding-left: 8px; }
+  .tree details.sup > summary .sci { font-size: 20px; }
+}

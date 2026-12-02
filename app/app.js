@@ -183,7 +183,8 @@ async function lookup(name, gbifKey) {
   const d = await get(`/taxa?q=${encodeURIComponent(name)}&rank=species&per_page=5&locale=fr`);
   let t = d.results.find(x => x.name === name) || d.results.find(x => x.matched_term === name); // matched_term = a synonym
   if (!t) t = await sameEpithetInFamily(name, gbifNames[gbifKey]?.[1]);
-  const entry = [t?.id || 0, t?.preferred_common_name || '', t?.default_photo?.square_url || '', t?.default_photo?.medium_url || '', t?.default_photo?.attribution_name || ''];
+  const entry = [t?.id || 0, t?.preferred_common_name || '', t?.default_photo?.square_url || '', t?.default_photo?.medium_url || '', t?.default_photo?.attribution_name || '', t?.ancestor_ids || null];
+  if (t?.ancestor_ids) await ensureTaxa(t.ancestor_ids.slice(0, -1)); // names of its subfamily, tribe, subgenus… for the tree
   if (!entry[3]) {
     const ph = await wikiPhoto(name) || await gbifPhoto(gbifKey);
     if (ph) [entry[2], entry[3], entry[4]] = ph;
@@ -355,7 +356,7 @@ function renderGrid(items) {
       <div class="grid">${s.items.map(card).join('')}</div>`).join('');
 }
 
-// ---- tree: family > genus > taxa ----
+// ---- tree: super-family > family > sub-family > tribe > genus > sub-genus > taxa ----
 function leafHtml(it) {
   const t = it.taxon;
   ctx[t.id] = it;
@@ -376,25 +377,53 @@ function leafHtml(it) {
     <img src="${esc(img)}" alt="" loading="lazy"><span class="txt">${names}<span class="st"><span class="chip find">À trouver</span>${it.count} obs. en ${esc(it.placeName)}</span></span></a>`;
 }
 
+// ranks shown as levels of the tree, from the highest; a level appears only where the taxonomy has it
+const LEVELS = ['superfamily', 'epifamily', 'family', 'subfamily', 'tribe', 'subtribe', 'genus', 'subgenus', 'complex'];
+const LEVEL_FR = { superfamily: 'super-famille', epifamily: 'épifamille', subfamily: 'sous-famille', tribe: 'tribu', subtribe: 'sous-tribu', subgenus: 'sous-genre', complex: 'complexe' };
+
+// path of levels above an item: from iNaturalist ancestors, else (GBIF species unknown to iNaturalist) from its genus or family name
+function treePath(it) {
+  const anc = it.taxon.ancestor_ids || (it.gbif && inatByNameCache[it.taxon.name]?.[5]);
+  if (!anc) return null;
+  return anc.filter(id => LEVELS.includes(taxa[id]?.[0])).map(id => ({ key: 'i' + id, rank: taxa[id][0], name: taxa[id][1], vern: taxa[id][2] }));
+}
+
 function renderTree(items) {
-  const vernByName = {};
-  Object.values(taxa).forEach(([rank, name, vern]) => { if ((rank === 'family' || rank === 'genus') && vern) vernByName[name] = vern; });
-  const fams = {};
+  const paths = new Map(), byGenus = {}, byFamily = {};
   items.forEach(it => {
-    const t = it.taxon;
-    const gName = it.genusName || (t.rank === 'genus' ? t.name : taxa[ancestor(t, 'genus')]?.[1]) || '';
-    const f = fams[it.fam] ||= { id: it.fam !== NO_FAM, name: it.fam, vern: vernByName[it.fam] || '', genera: {} };
-    (f.genera[gName] ||= { id: !!gName, name: gName, items: [] }).items.push(it);
+    const path = treePath(it);
+    paths.set(it, path);
+    (path || []).forEach((lv, i) => {
+      if (lv.rank === 'genus') byGenus[lv.name] ||= path.slice(0, i + 1);
+      if (lv.rank === 'family') byFamily[lv.name] ||= path.slice(0, i + 1);
+    });
   });
+  const root = { children: new Map(), items: [] };
+  items.forEach(it => {
+    let path = paths.get(it);
+    if (!path) {
+      const fam = byFamily[it.fam] || (it.fam !== NO_FAM ? [{ key: 'f' + it.fam, rank: 'family', name: it.fam }] : []);
+      path = (it.genusName && byGenus[it.genusName]) || [...fam, ...(it.genusName ? [{ key: 'g' + it.genusName, rank: 'genus', name: it.genusName }] : [])];
+    }
+    let node = root;
+    path.forEach(lv => {
+      if (!node.children.has(lv.key)) node.children.set(lv.key, { ...lv, children: new Map(), items: [] });
+      node = node.children.get(lv.key);
+    });
+    node.items.push(it);
+  });
+  const all = n => [...n.items, ...[...n.children.values()].flatMap(all)];
   const byName = (a, b) => a.taxon.name.localeCompare(b.taxon.name);
-  const famList = Object.values(fams).sort((a, b) => (!a.id) - (!b.id) || a.name.localeCompare(b.name));
-  return `<div class="treebar"><button class="plain" id="fold">Tout replier</button></div><div class="tree">${famList.map(f => {
-    const genera = Object.values(f.genera).sort((a, b) => (!a.id) - (!b.id) || a.name.localeCompare(b.name));
-    return `<details class="fam" open><summary><span class="${f.id ? 'sci' : ''}">${esc(f.name)}</span>${f.vern ? `<span class="vern">${esc(f.vern)}</span>` : ''}<span class="tally">${tally(genera.flatMap(g => g.items))}</span></summary>
-      ${genera.map(g => `<div class="genus"><h3>${g.id ? `<span class="sci">${esc(g.name)}</span>${vernByName[g.name] ? `<span class="vern">${esc(vernByName[g.name])}</span>` : ''}` : '<span class="vern">Non identifiées jusqu\'au genre</span>'}<span class="tally">${tally(g.items)}</span></h3>
-        <div class="leaves">${g.items.sort(byName).map(leafHtml).join('')}</div></div>`).join('')}
-    </details>`;
-  }).join('')}</div>`;
+  const nodeHtml = n => {
+    const kids = [...n.children.values()].sort((a, b) => a.name.localeCompare(b.name)).map(nodeHtml).join('');
+    const leaves = n.items.length ? `<div class="leaves">${n.items.sort(byName).map(leafHtml).join('')}</div>` : '';
+    const label = `${LEVEL_FR[n.rank] ? `<span class="rk">${LEVEL_FR[n.rank]}</span>` : ''}<span class="sci">${esc(n.name)}</span>${n.vern ? `<span class="vern">${esc(n.vern)}</span>` : ''}<span class="tally">${tally(all(n))}</span>`;
+    if (n.rank === 'superfamily' || n.rank === 'family') return `<details class="${n.rank === 'family' ? 'fam' : 'sup'}" open><summary>${label}</summary><div class="lvl-body">${leaves}${kids}</div></details>`;
+    return `<div class="lvl lvl-${n.rank}"><h3>${label}</h3>${leaves}${kids}</div>`;
+  };
+  const top = [...root.children.values()].sort((a, b) => (a.rank !== 'superfamily') - (b.rank !== 'superfamily') || a.name.localeCompare(b.name));
+  const loose = root.items.length ? `<details class="fam" open><summary><span>${NO_FAM}</span><span class="tally">${tally(root.items)}</span></summary><div class="lvl-body"><div class="leaves">${root.items.sort(byName).map(leafHtml).join('')}</div></div></details>` : '';
+  return `<div class="treebar"><button class="plain" id="fold">Tout replier</button></div><div class="tree">${top.map(nodeHtml).join('')}${loose}</div>`;
 }
 
 // ---- page ----
