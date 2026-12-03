@@ -64,6 +64,7 @@ PAGE = """<!doctype html>
     <option value="count">Les plus observées</option>
     <option value="name">Par nom scientifique</option>
   </select>
+  <select id="month" aria-label="Mois d'observation"><option value="">Tous les mois</option><option value="1">Janvier</option><option value="2">Février</option><option value="3">Mars</option><option value="4">Avril</option><option value="5">Mai</option><option value="6">Juin</option><option value="7">Juillet</option><option value="8">Août</option><option value="9">Septembre</option><option value="10">Octobre</option><option value="11">Novembre</option><option value="12">Décembre</option></select>
   <select id="place" aria-label="Lieu des espèces à trouver" disabled><option>Lieu</option></select>
   <label><input type="checkbox" id="showseen" checked disabled> Avec mes espèces</label>
   <span class="legend"><span class="r"><i></i>Recherche</span><span class="n"><i></i>À identifier</span><span class="f"><i></i>À trouver</span></span>

@@ -73,12 +73,15 @@ async function loadPlaces() {
   return out.sort((a, b) => b.level - a.level || b.n - a.n);
 }
 const curPlace = () => places.find(x => String(x.id) === $('place').value);
+const month = () => $('month').value; // '' = every month, else '1'…'12'
+const missKey = p => p.id + ':' + month();
 
 // species seen by others (research grade) in a place, that I have never observed anywhere
-async function loadMissing(placeId) {
+async function loadMissing(placeId, m) {
+  const mq = m ? `&month=${m}` : '';
   let all = [], total = 0;
   for (let page = 1; page <= 2; page++) { // shortcut: capped at the 1000 most observed species (matters only for whole countries)
-    const d = await get(`/observations/species_counts?taxon_id=${TAXON}&place_id=${placeId}&unobserved_by_user_id=${USER_ID}&quality_grade=research&per_page=500&page=${page}&locale=fr`);
+    const d = await get(`/observations/species_counts?taxon_id=${TAXON}&place_id=${placeId}&unobserved_by_user_id=${USER_ID}&quality_grade=research&per_page=500&page=${page}&locale=fr${mq}`);
     all = all.concat(d.results); total = d.total_results;
     if (all.length >= total) break;
   }
@@ -88,8 +91,8 @@ async function loadMissing(placeId) {
   const species = n => (n || '').split(' ').slice(0, 2).join(' '); // a subspecies I saw counts for its species
   const known = new Set([...obs.map(o => species(o.taxon?.name)), ...all.map(x => x.taxon.name)]);
   let gbif = [];
-  try { gbif = (await gbifSpecies(p)).filter(g => !known.has(g.name)); } catch { /* GBIF down: iNaturalist alone */ }
-  return missingByPlace[placeId] = { list: all, total, gbif };
+  try { gbif = (await gbifSpecies(p, mq)).filter(g => !known.has(g.name)); } catch { /* GBIF down: iNaturalist alone */ }
+  return missingByPlace[placeId + ':' + m] = { list: all, total, gbif };
 }
 
 // ---- GBIF: occurrences from every published source (collections, atlases, iNaturalist, Observation.org…) ----
@@ -119,11 +122,11 @@ async function gbifGid(p) {
   }
   return gbifKeys[k];
 }
-async function gbifSpecies(p) {
+async function gbifSpecies(p, mq) {
   const [order, gid] = await Promise.all([gbifOrderKey(), gbifGid(p)]);
   if (!order || !gid) return [];
   // shortcut: 600 most recorded species per place, enough for a département; a whole country would need paging
-  const f = await gjson(`/occurrence/search?taxonKey=${order}&gadmGid=${gid}&occurrenceStatus=PRESENT&facet=speciesKey&facetLimit=600&limit=0`);
+  const f = await gjson(`/occurrence/search?taxonKey=${order}&gadmGid=${gid}&occurrenceStatus=PRESENT&facet=speciesKey&facetLimit=600&limit=0${mq}`);
   const counts = f.facets[0]?.counts || [];
   const need = counts.map(c => c.name).filter(k => !(k in gbifNames));
   for (let i = 0; i < need.length; i += 10) {
@@ -205,7 +208,7 @@ function fillLazy(el) {
   inatByName(el.dataset.lazyName, el.dataset.lazyKey).then(r => {
     if (r === null) { if (el.isConnected) setTimeout(() => fillLazy(el), 5000); return; } // lookup failed (network, rate limit): try again
     if (!r || !el.isConnected) return;
-    const p = curPlace(), m = p && missingByPlace[p.id];
+    const p = curPlace(), m = p && missingByPlace[missKey(p)];
     const twin = r[0] && [...document.querySelectorAll('[data-taxon^="g"]')].some(x => {
       const n = x.closest('.spec, .leaf')?.querySelector('.sci')?.textContent;
       return n && n !== el.dataset.lazyName && inatByNameCache[n]?.[0] === r[0];
@@ -250,12 +253,12 @@ function buildItems() {
   const items = [];
   if (!find || $('showseen').checked) {
     const groups = {};
-    obs.filter(o => (view === 'all' || changes[o.id]) && matchesQuery(q, o.taxon?.name, o.taxon?.preferred_common_name, o.place_guess, famOf[o.id]))
+    obs.filter(o => (view === 'all' || changes[o.id]) && (!month() || +o.observed_on?.slice(5, 7) === +month()) && matchesQuery(q, o.taxon?.name, o.taxon?.preferred_common_name, o.place_guess, famOf[o.id]))
       .sort((a, b) => (b.observed_on || '').localeCompare(a.observed_on || ''))
       .forEach(o => { const k = o.taxon?.id || 'none'; (groups[k] ||= { taxon: o.taxon || {}, fam: famOf[o.id], mine: [] }).mine.push(o); });
     items.push(...Object.values(groups));
   }
-  const p = curPlace(), missing = find && p && missingByPlace[p.id];
+  const p = curPlace(), missing = find && p && missingByPlace[missKey(p)];
   if (missing) missing.list.forEach(x => {
     const f = famNameOf(x.taxon);
     if (matchesQuery(q, x.taxon.name, x.taxon.preferred_common_name, f)) items.push({ taxon: x.taxon, fam: f, count: x.count, placeId: p.id, placeName: p.name });
@@ -448,9 +451,10 @@ function render() {
   $('showseen').disabled = !find;
 
   const p = curPlace();
-  if (find && p && !missingByPlace[p.id]) {
+  if (find && p && !missingByPlace[missKey(p)]) {
     $('out').innerHTML = `<p class="msg">Recherche des espèces vues par d'autres en ${esc(p.name)}…</p>`;
-    if (!missingLoading[p.id]) missingLoading[p.id] = loadMissing(p.id).then(render, e => { delete missingLoading[p.id]; $('out').innerHTML = `<p class="msg err">${esc(e.message)}</p>`; });
+    const k = missKey(p);
+    if (!missingLoading[k]) missingLoading[k] = loadMissing(p.id, month()).then(render, e => { delete missingLoading[k]; $('out').innerHTML = `<p class="msg err">${esc(e.message)}</p>`; });
     return;
   }
 
@@ -461,8 +465,8 @@ function render() {
   $('count').textContent = find && p
     ? `${plural(nMiss, 'espèce')} à trouver en ${p.name} (${nMiss - nGbif} iNaturalist, ${nGbif} GBIF) · ${plural(nSeen, 'taxon')} vu${nSeen > 1 ? 's' : ''}`
     : `${plural(nSeen, 'taxon')} · ${plural(visible.reduce((k, i) => k + (i.mine?.length || 0), 0), 'observation')}`;
-  const capped = find && p && missingByPlace[p.id].total > missingByPlace[p.id].list.length
-    ? `<p class="note">Seules les ${missingByPlace[p.id].list.length} espèces les plus observées sur ${missingByPlace[p.id].total} sont affichées.</p>` : '';
+  const capped = find && p && missingByPlace[missKey(p)].total > missingByPlace[missKey(p)].list.length
+    ? `<p class="note">Seules les ${missingByPlace[missKey(p)].list.length} espèces les plus observées sur ${missingByPlace[missKey(p)].total} sont affichées.</p>` : '';
   const ack = view === 'changed' && Object.keys(changes).length ? '<div class="treebar"><button class="plain" id="ack">Marquer les changements comme vus</button></div>' : '';
   if (!visible.length) {
     $('out').innerHTML = ack + `<p class="msg">${view === 'changed' ? 'Rien n\'a changé depuis ta dernière visite' : !obs.length && !find ? 'Tu n\'as encore rien observé dans cet ordre. Regarde ce qu\'il y a à trouver' : 'Rien à afficher avec ces filtres'}</p>`;
@@ -657,7 +661,7 @@ document.querySelector('nav').onclick = e => { const b = e.target.closest('butto
 $('scope').onclick = e => { const b = e.target.closest('button'); if (b && !b.disabled) { scope = b.dataset.s; render(); } };
 $('layout').onclick = e => { const b = e.target.closest('button'); if (b) { layout = b.dataset.l; render(); } };
 $('fams').onclick = e => { const b = e.target.closest('button'); if (b) { fam = b.dataset.f || null; render(); } };
-$('q').oninput = render; $('sort').onchange = render; $('place').onchange = render; $('showseen').onchange = render;
+$('q').oninput = render; $('sort').onchange = render; $('place').onchange = render; $('month').onchange = render; $('showseen').onchange = render;
 $('order').onchange = () => { const id = +$('order').value; location.href = PAGES[id]?.file || `ordre.html#${id}`; };
 $('out').addEventListener('click', e => {
   if (e.target.id === 'fold') {
