@@ -17,8 +17,8 @@ const place = p => (p || 'lieu inconnu').replace(/^\d{5}\s*/, '').replace(/,\s*(
 const matchesQuery = (q, ...fields) => !q || fields.join(' ').toLowerCase().includes(q);
 
 let obs = [], famOf = {}, changes = {}, view = 'all', fam = null, places = [];
-let scope = 'find';                          // 'find' = species to find (default), 'mine' = my species
-let layout = store.get('layout') || 'grid';  // 'grid' | 'tree', remembered across pages
+let scope = 'mine';                          // 'mine' = my species (default, loads fast), 'find' = species to find
+let layout = 'grid';                         // 'grid' (default) | 'tree'
 let ctx = {};                                // taxon id -> what the clicked card knows
 const taxa = store.get('hym_taxa2') || {};   // id -> [rank, name, common name]; taxonomy rarely changes
 const missingByPlace = {}, missingLoading = {};
@@ -103,7 +103,7 @@ async function gbifOrderKey() {
   const k = 'order:' + TAXON;
   if (!(k in gbifKeys)) {
     const name = PAGES[TAXON]?.sci || (await get(`/taxa/${TAXON}`)).results[0].name;
-    gbifKeys[k] = (await gjson(`/species/match?name=${encodeURIComponent(name)}&rank=ORDER`)).usageKey || 0;
+    gbifKeys[k] = (await gjson(`/species/match?name=${encodeURIComponent(name)}&rank=${(PAGES[TAXON]?.rank || 'order').toUpperCase()}`)).usageKey || 0;
     store.set('gbif_keys', gbifKeys);
   }
   return gbifKeys[k];
@@ -604,7 +604,10 @@ async function loadOrders() {
     const all = (await get(`/taxa?taxon_id=${ARTHROPODA}&rank=order&is_active=true&per_page=200&locale=fr`)).results;
     const named = all.map(t => ({ id: t.id, label: orderLabel(t), sci: t.name, n: PAGES[t.id]?.n || 0 }));
     const opt = o => `<option value="${o.id}"${o.id === TAXON ? ' selected' : ''} data-short="${esc(o.label)}">${esc(o.label)}${o.label !== o.sci ? ` (${esc(o.sci)})` : ''}${o.n ? ` · ${o.n}` : ''}</option>`;
-    $('order').innerHTML = `<optgroup label="Mes ordres">${named.filter(o => PAGES[o.id]).sort((a, b) => b.n - a.n).map(opt).join('')}</optgroup>
+    const mine = g => Object.entries(PAGES).filter(([, p]) => p.group === g).map(([id, p]) => ({ id: +id, ...p })).sort((a, b) => b.n - a.n).map(opt).join('');
+    $('order').innerHTML = `<optgroup label="Plantes, oiseaux, mammifères…">${mine('Groupes')}</optgroup>
+      <optgroup label="Mes arthropodes">${mine('Arthropodes')}</optgroup>
+      <optgroup label="Autres ordres observés">${mine('Autres')}</optgroup>
       <optgroup label="Autres ordres d'arthropodes">${named.filter(o => !PAGES[o.id]).sort((a, b) => a.label.localeCompare(b.label)).map(opt).join('')}</optgroup>`;
     showOrderTitle();
   } catch { /* the menu keeps the current order only */ }
@@ -652,7 +655,7 @@ async function init() {
 
 document.querySelector('nav').onclick = e => { const b = e.target.closest('button'); if (b) { view = b.dataset.v; fam = null; render(); } };
 $('scope').onclick = e => { const b = e.target.closest('button'); if (b && !b.disabled) { scope = b.dataset.s; render(); } };
-$('layout').onclick = e => { const b = e.target.closest('button'); if (b) { layout = b.dataset.l; store.set('layout', layout); render(); } };
+$('layout').onclick = e => { const b = e.target.closest('button'); if (b) { layout = b.dataset.l; render(); } };
 $('fams').onclick = e => { const b = e.target.closest('button'); if (b) { fam = b.dataset.f || null; render(); } };
 $('q').oninput = render; $('sort').onchange = render; $('place').onchange = render; $('showseen').onchange = render;
 $('order').onchange = () => { const id = +$('order').value; location.href = PAGES[id]?.file || `ordre.html#${id}`; };
